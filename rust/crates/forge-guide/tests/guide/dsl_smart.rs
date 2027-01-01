@@ -362,6 +362,41 @@ fn in_a_capital_city_each_district_keeps_its_own_candidate_2018() {
 	assert_eq!(ids.iter().filter(|&&i| (93010..=93011).contains(&i)).count(), 1, "one per town in the open: {ids:?}");
 }
 
+/// Ironforge's tailoring supplier, Poranna Snowbraid, stands beside the tailoring trainer, but Bombus Finespindle
+/// (leatherworking) and Burbik Gearspanner (trade goods) within 60 yards sell the same thread, and one of them was
+/// kept in her place. In a profession guide's section the seller beside that profession's trainer is kept.
+#[test]
+fn a_profession_guide_buys_from_the_seller_beside_its_trainer() {
+	let data = data_with("beside-trainer", |raw| {
+		raw.get_mut("map-frames.json").unwrap()["era"]["1455"] = json!({ "c": 0, "left": -713.591, "right": -1504.216, "top": -4569.241, "bottom": -5096.846 });
+		raw.get_mut("zones.json").unwrap()["1455"] = json!({ "id": 1455, "name": "Ironforge", "type": 3 });
+		let npcs = raw.get_mut("npcs.json").unwrap();
+		smith(npcs, 5100, "Fillius Fizzlespinner", 1455, 38.5, 73.76, true);
+		smith(npcs, 5128, "Bombus Finespindle", 1455, 39.55, 33.9, true);
+		smith(npcs, 5153, "Jormund Stonebrow", 1455, 43.23, 28.71, true);
+		smith(npcs, 5154, "Poranna Snowbraid", 1455, 43.24, 28.4, true);
+		smith(npcs, 5163, "Burbik Gearspanner", 1455, 46.42, 27.06, true);
+		// As near the trainer as Poranna: the lower id of the two is kept.
+		smith(npcs, 8681, "Outfitter Eric", 1455, 43.5, 28.6, true);
+		raw.get_mut("items.json").unwrap()["2321"] = json!({ "id": 2321, "name": "Fine Thread", "vendors": [5100, 5128, 5154, 5163, 8681] });
+		raw.get_mut("professions.json").unwrap()["197"] =
+			json!({ "id": 197, "name": "Tailoring", "ranks": [{ "name": "Apprentice", "minSkill": 1, "max": 75, "trainers": { "Alliance": [5153], "Horde": [] } }] });
+	});
+	let sellers = |body: &[&str]| -> Vec<u64> {
+		let (r, g) = goals(&text(head(Some("Alliance"), &[]), body), Some(&data));
+		assert!(r.errors.is_empty(), "{}", r.text);
+		let mut ids: Vec<u64> = cands(g.iter().find(|x| x["t"] == "buy").unwrap(), |c| c["npc"].clone()).iter().map(|v| v.as_u64().unwrap()).collect();
+		ids.sort();
+		ids
+	};
+	// Whatever the last goal's place: Poranna, and Fillius across the city.
+	assert_eq!(sellers(&["section Tailoring 1-75", "step S", "  buy 2321 x5 nearest"]), [5100, 5154]);
+	assert_eq!(sellers(&["section Tailoring 1-75", "step S", "  goto 46.4,27 map 1455", "  buy 2321 x5 nearest"]), [5100, 5154]);
+	// Another profession's section, or none: as before.
+	assert_eq!(sellers(&["section Mining 1-75", "step S", "  buy 2321 x5 nearest"]), [5100, 5128, 5163]);
+	assert_eq!(sellers(&["step S", "  buy 2321 x5 nearest"]), [5100, 5128, 5163]);
+}
+
 #[test]
 fn accept_goals_carry_the_quest_level_and_prerequisites_for_grey_quest_skipping() {
 	let g = goals(&text(head(Some("Alliance"), &[]), &["step S", "  accept 9500", "  accept 783 lvl 3"]), None).1;

@@ -1575,6 +1575,8 @@ struct Ctx<'a> {
 	loop_: bool,
 	/// The step has gathering areas (`area <zone> "<name>" …`): they place its collect (apply_area_candidates).
 	areas: bool,
+	/// The profession whose section the step is in (a paired guide alternates them).
+	skill_line: V,
 }
 
 fn only_of(c: &V) -> V {
@@ -2494,6 +2496,7 @@ pub fn resolve_guide(ast: &V, data: &Data, diag: &mut Diagnostics, pack: Option<
 				zone_id: zone_id.clone(),
 				loop_: s.get("loop").truthy(),
 				areas: s.get("areas").truthy(),
+				skill_line: s.get("section").as_num().filter(|n| *n >= 1.0).map(|n| guide.get("sections").at(n as usize - 1).get("skillLine")).unwrap_or_default(),
 			};
 			let goal = resolve_goal(g, &zone_id, &cursors[at].prev, r, &ctx);
 			goal.set_hidden("_line", g.get("line"));
@@ -3360,8 +3363,31 @@ struct Smart<'a> {
 	ln: &'a V,
 }
 
+/// The npc ids of every trainer of a profession, any rank and side: a profession guide buys beside them.
+fn profession_trainers(data: &Data, skill_line: &V) -> Vec<V> {
+	let p = if skill_line.is_undef() { V::Null } else { data.profession(skill_line) };
+	let mut out: Vec<V> = Vec::new();
+	let ranks = p.get("ranks").items();
+	for by_side in std::iter::once(p.get("trainers")).chain(ranks.iter().map(|rk| rk.get("trainers"))) {
+		for side in ["Alliance", "Horde", "A", "H"] {
+			for id in by_side.get(side).items() {
+				let id = V::Num(id.num());
+				if !includes(&out, &id) {
+					out.push(id);
+				}
+			}
+		}
+	}
+	out
+}
+
 /// Smart targets: a candidate set the engine chooses from at runtime.
 fn smart(sm: &Smart, r: &mut R, target: &V, entries: &[V], what: &str) {
+	smart_beside(sm, r, target, entries, what, Vec::new());
+}
+
+/// `smart`, each hub keeping the candidate beside one of these NPCs (candidates.rs, `beside`).
+fn smart_beside(sm: &Smart, r: &mut R, target: &V, entries: &[V], what: &str, beside: Vec<V>) {
 	let data = r.data;
 	let chars = crate::conditions::applicable(&sm.ctx.layers);
 	let sides = smart_sides(&sm.ctx.sides, &chars);
@@ -3372,7 +3398,7 @@ fn smart(sm: &Smart, r: &mut R, target: &V, entries: &[V], what: &str) {
 	} else {
 		V::Null
 	};
-	let built = crate::candidates::build_candidates(data, entries, &obj! { "sides" => sides.clone(), "ref" => ref_ }.into());
+	let built = crate::candidates::build_candidates(data, entries, &obj! { "sides" => sides.clone(), "ref" => ref_, "beside" => beside }.into());
 	let cands = built.get("candidates");
 	let side_list = sides.items();
 	if cands.is_empty() {
@@ -4101,7 +4127,7 @@ fn resolve_goal(g: &V, zone_map: &V, prev: &V, r: &mut R, ctx: &Ctx) -> V {
 				} else if g.get("nearest").truthy() {
 					let it = data.item(&g.get("item"));
 					let entries: Vec<V> = vendors_of(&it).iter().map(|id| obj! { "npc" => id.num() }.into()).collect();
-					smart(&sm, r, &goal, &entries, &format!("vendor of item {}", g.get("item")));
+					smart_beside(&sm, r, &goal, &entries, &format!("vendor of item {}", g.get("item")), profession_trainers(data, &sm.ctx.skill_line));
 				} else {
 					let it = data.item(&g.get("item"));
 					let mut ids = vendors_of(&it);

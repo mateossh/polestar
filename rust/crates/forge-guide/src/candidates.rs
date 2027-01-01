@@ -3,6 +3,10 @@
 //! `sethome nearest`): every matching NPC with a spawn point and a faction tag, one per town (hub); on a capital
 //! city's map one per district (#2018: Stormwind's Alexandra Bolero in the Mage Quarter and Edna Mullby in the Trade
 //! District, 235 yards apart). Of one hub's NPCs, the one most players train with (trainers.json `visits`, #2992).
+//! A profession guide's sellers (opts `beside`, the trainers of the step's profession): of one hub's sellers the one
+//! beside a trainer (within CITY_HUB_YARDS) is kept, the nearest to one first, all within BESIDE_YARDS alike and then
+//! the lowest id, wherever the reference point is (Ironforge's Poranna Snowbraid at the
+//! tailoring trainer's side, not Burbik Gearspanner or Bombus Finespindle down the street).
 
 use crate::data::Data;
 use crate::heights::candidate_height;
@@ -15,6 +19,8 @@ const HUB_YARDS: f64 = 250.0;
 const CITY_HUB_YARDS: f64 = 60.0;
 /// Stormwind, Orgrimmar, Ironforge, Thunder Bluff, Darnassus and the Undercity (uiMap ids).
 const CITY_MAPS: [f64; 6] = [1453.0, 1454.0, 1455.0, 1456.0, 1457.0, 1458.0];
+/// Sellers this near a trainer stand equally beside them.
+const BESIDE_YARDS: f64 = 10.0;
 const MAX_PER_GROUP: f64 = 120.0;
 const SERVICE_ROLES: [&str; 3] = ["vendor", "innkeeper", "repair"];
 const SAME_SPOT_YARDS: f64 = 100.0;
@@ -190,10 +196,12 @@ struct Entry {
 	c: V,
 	w: Option<WorldPos>,
 	d: Option<f64>,
+	/// Yards to the nearest of opts `beside` (at least BESIDE_YARDS), infinity when none is within CITY_HUB_YARDS.
+	b: f64,
 }
 
 /// `buildCandidates(data, entries, opts)`: entries = [{ npc, side?, classes? }]; opts = { sides: [..],
-/// ref: { map, x, y } | null, cap }. -> { candidates, coverage: { Alliance: bool, Horde: bool } }
+/// ref: { map, x, y } | null, cap, beside: [npc ids] }. -> { candidates, coverage: { Alliance: bool, Horde: bool } }
 pub fn build_candidates(data: &Data, entries: &[V], opts: &V) -> V {
 	let sides = opts.get("sides").items();
 	let cap = if opts.get("cap").truthy() { opts.get("cap").num() } else { MAX_PER_GROUP };
@@ -228,6 +236,16 @@ pub fn build_candidates(data: &Data, entries: &[V], opts: &V) -> V {
 	}
 	let mut ids: Vec<f64> = merged.iter().map(|m| m.0).collect();
 	ids.sort_by(|a, b| sign(a - b));
+	let beside: Vec<WorldPos> = opts.get("beside").items().iter().flat_map(|id| distinct_points(data, id)).filter_map(|q| q.w).collect();
+	let beside_yards = |w: &Option<WorldPos>| -> f64 {
+		let Some(w) = w else { return f64::INFINITY };
+		let d = beside.iter().filter(|b| b.c.strict_eq(&w.c)).map(|b| hypot(b.wx - w.wx, b.wy - w.wy)).fold(f64::INFINITY, f64::min);
+		if d < CITY_HUB_YARDS {
+			d.max(BESIDE_YARDS)
+		} else {
+			f64::INFINITY
+		}
+	};
 	let mut all: Vec<Entry> = Vec::new();
 	for id in ids {
 		let idv = V::Num(id);
@@ -271,7 +289,8 @@ pub fn build_candidates(data: &Data, entries: &[V], opts: &V) -> V {
 				None
 			};
 			let c = w.as_ref().map(|w| w.c.clone()).unwrap_or(V::Null);
-			all.push(Entry { cand: cv, c, w, d });
+			let b = beside_yards(&w);
+			all.push(Entry { cand: cv, c, w, d, b });
 		}
 	}
 	let is_caravan = |a: &Entry| CARAVAN_VENDORS.contains(&a.cand.get("npc").num());
@@ -303,7 +322,8 @@ pub fn build_candidates(data: &Data, entries: &[V], opts: &V) -> V {
 	}
 	let mut kept: Vec<Entry> = Vec::new();
 	for (_, mut list) in groups {
-		list.sort_by(order);
+		// First come, first kept: the sellers beside a trainer go first.
+		list.sort_by(|a, b| a.b.total_cmp(&b.b).then_with(|| if a.b.is_finite() { sign(a.cand.get("npc").num() - b.cand.get("npc").num()) } else { order(a, b) }));
 		let mut hubs: Vec<Entry> = Vec::new();
 		for a in list {
 			if hubs.len() as f64 >= cap {

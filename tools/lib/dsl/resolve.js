@@ -1345,6 +1345,8 @@ function resolveGuide(ast, data, diag, opts = {}) {
 				zoneId,
 				loop: !!s.loop,
 				areas: !!s.areas,
+				// The profession whose section the step is in (a paired guide alternates them).
+				skillLine: ((guide.sections || [])[s.section - 1] || {}).skillLine,
 			};
 			const goal = resolveGoal(g, zoneId, at.prev, data, err, warn, ctx);
 			hidden(goal, '_line', g.line);
@@ -1902,6 +1904,14 @@ function progressOf(ctx, skillLine) {
 	return ctx.prof.get(skillLine);
 }
 
+// The npc ids of every trainer of a profession, any rank and side: a profession guide buys beside them.
+function professionTrainers(data, skillLine) {
+	const p = skillLine === undefined ? null : data.profession(skillLine);
+	if (!p) return [];
+	const lists = [p.trainers, ...(Array.isArray(p.ranks) ? p.ranks : []).map((r) => r && r.trainers)];
+	return [...new Set(lists.flatMap((bySide) => Object.values(bySide || {}).flatMap((ids) => (Array.isArray(ids) ? ids : []))).map(Number))];
+}
+
 // `train <Profession> [Rank]`. Without a rank: the highest rank whose minimum
 // skill the guide's last `skill`/`until` target for that profession reaches
 // (Apprentice when there is none), and always above a rank trained earlier in
@@ -2021,11 +2031,11 @@ function resolveGoal(g, zoneMap, prev, data, err, warn, ctx = { sides: ['Allianc
 	// Smart targets: a candidate set the engine chooses from at runtime, for
 	// the factions this goal can apply to, ranked from the previous goal (else
 	// the zone centre).
-	const smart = (target, entries, what) => {
+	const smart = (target, entries, what, beside) => {
 		const chars = applicable(ctx.layers || []);
 		const sides = smartSides(ctx.sides, chars);
 		const ref = prev || (ctx.zoneId != null ? { map: ctx.zoneId, x: 50, y: 50 } : null);
-		const built = buildCandidates(data, entries, { sides, ref });
+		const built = buildCandidates(data, entries, { sides, ref, beside });
 		if (!built.candidates.length) {
 			err(ln, `\`${v}\` found no ${what} in data for ${sides.join(' or ')} characters; name one with an npc id instead`);
 			return;
@@ -2399,7 +2409,7 @@ function resolveGoal(g, zoneMap, prev, data, err, warn, ctx = { sides: ['Allianc
 				candidates = [{ kind: 'npc', id: g.npc }];
 			} else if (g.nearest) {
 				const it = data.item(g.item);
-				smart(goal, ((it && it.vendors) || []).map((id) => ({ npc: Number(id) })), `vendor of item ${g.item}`);
+				smart(goal, ((it && it.vendors) || []).map((id) => ({ npc: Number(id) })), `vendor of item ${g.item}`, professionTrainers(data, ctx.skillLine));
 			} else {
 				const it = data.item(g.item);
 				candidates = ((it && it.vendors) || []).slice().sort((a, b) => a - b).map((id) => ({ kind: 'npc', id }));

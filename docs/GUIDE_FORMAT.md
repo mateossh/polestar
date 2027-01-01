@@ -226,6 +226,9 @@ Orgrimmar, Ironforge, Thunder Bluff, Darnassus, the Undercity) one per district
 (within 60 yards), since its districts are a long walk apart. Of a town's or district's
 NPCs the one most players train with is kept (`trainers.json` `visits`, from players'
 recordings), else the first by distance and id.
+In a profession guide's section, `buy … nearest` keeps the seller beside a trainer of that
+profession (within 60 yards) instead, the nearest to the trainer first
+(all within 10 yards count alike, then the lowest id).
 Smart targets take no coordinates.
 
 Modifiers, in any order after the positional arguments:

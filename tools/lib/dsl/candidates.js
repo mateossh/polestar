@@ -13,6 +13,10 @@
 // Edna Mullby in the Trade District, 235 yards apart, #2018). Of one hub's
 // NPCs the one most players train with is kept (trainers.json `visits`, #2992:
 // Jocaste, not Jeen'ra Nightrunner at the top of the Cenarion Enclave's tower).
+// A profession guide's sellers (opts.beside, the trainers of the step's profession): of one hub's sellers the one
+// beside a trainer (within CITY_HUB_YARDS) is kept, the nearest to one first, all within BESIDE_YARDS alike and then
+// the lowest id, wherever the reference point is (Ironforge's Poranna Snowbraid at the
+// tailoring trainer's side, not Burbik Gearspanner or Bombus Finespindle down the street).
 // Every town stays reachable, so the Engine can pick the nearest from wherever the player is;
 // MAX_PER_GROUP only guards against runaway data. Each candidate carries the
 // height of its NPC's spawn there (`z`, heights.js) when spawnz.json has one.
@@ -24,6 +28,7 @@ const HUB_YARDS = 250;
 const CITY_HUB_YARDS = 60;
 // Stormwind, Orgrimmar, Ironforge, Thunder Bluff, Darnassus and the Undercity (uiMap ids).
 const CITY_MAPS = new Set([1453, 1454, 1455, 1456, 1457, 1458]);
+const BESIDE_YARDS = 10; // sellers this near a trainer stand equally beside them
 const MAX_PER_GROUP = 120;
 const SERVICE_ROLES = ['vendor', 'innkeeper', 'repair'];
 const SAME_SPOT_YARDS = 100;
@@ -124,7 +129,7 @@ function distinctPoints(data, id) {
 }
 
 // entries: [{ npc, side?: "A"|"H", classes?: [classFile] }]
-// opts: { sides: ["Alliance","Horde"], ref: { map, x, y } | null, cap }
+// opts: { sides: ["Alliance","Horde"], ref: { map, x, y } | null, cap, beside: [npc ids] }
 // -> { candidates, coverage: { Alliance: bool, Horde: bool } }
 function buildCandidates(data, entries, opts) {
 	const sides = opts.sides;
@@ -141,6 +146,12 @@ function buildCandidates(data, entries, opts) {
 			if (e.classes && prev.classes) for (const c of e.classes) if (!prev.classes.includes(c)) prev.classes.push(c);
 		}
 	}
+	const beside = (opts.beside || []).flatMap((id) => distinctPoints(data, Number(id))).map((q) => q.w).filter(Boolean);
+	// Yards to the nearest of opts.beside (at least BESIDE_YARDS), Infinity when none is within CITY_HUB_YARDS.
+	const besideYards = (w) => {
+		const d = w ? Math.min(Infinity, ...beside.filter((b) => b.c === w.c).map((b) => Math.hypot(b.wx - w.wx, b.wy - w.wy))) : Infinity;
+		return d < CITY_HUB_YARDS ? Math.max(d, BESIDE_YARDS) : Infinity;
+	};
 	const all = [];
 	for (const id of [...merged.keys()].sort((a, b) => a - b)) {
 		const npc = data.npc(id);
@@ -160,7 +171,7 @@ function buildCandidates(data, entries, opts) {
 			cand.faction = tag;
 			if (meta.classes && meta.classes.length) cand.classes = meta.classes;
 			const near = ref && w && w.c === ref.c;
-			all.push({ cand, c: w ? w.c : null, w, d: near ? Math.hypot(w.wx - ref.wx, w.wy - ref.wy) : null });
+			all.push({ cand, c: w ? w.c : null, w, d: near ? Math.hypot(w.wx - ref.wx, w.wy - ref.wy) : null, b: besideYards(w) });
 		}
 	}
 	const hasPermanent = {};
@@ -182,7 +193,8 @@ function buildCandidates(data, entries, opts) {
 	}
 	const kept = [];
 	for (const list of groups.values()) {
-		list.sort(order);
+		// First come, first kept: the sellers beside a trainer go first.
+		list.sort((a, b) => (a.b !== b.b ? a.b - b.b : a.b < Infinity ? a.cand.npc - b.cand.npc : order(a, b)));
 		const hubs = [];
 		for (const a of list) {
 			if (hubs.length >= cap) break;
